@@ -31,7 +31,29 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Package & Publish to GitHub Releases
+      - name: Package Windows artifacts
+        run: npx electron-builder --win nsis portable --publish never
+
+      - name: Publish single GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis portable --publish always
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "push") {
+            "${{ github.ref_name }}"
+          } else {
+            "v$((Get-Content package.json | ConvertFrom-Json).version)"
+          }
+          $files = @(
+            Get-Item "release/latest.yml"
+            Get-Item "release/Local-App-Manager-Setup-*.exe"
+            Get-Item "release/Local-App-Manager-Setup-*.exe.blockmap"
+            Get-Item "release/Local-App-Manager-Portable-*.exe"
+          ) | ForEach-Object { $_.FullName }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title $tag --generate-notes
+          }
