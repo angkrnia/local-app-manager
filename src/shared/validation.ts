@@ -37,6 +37,8 @@ export const portSchema = z
 
 export const optionalPortSchema = portSchema.nullable().default(null)
 
+export const optionalProtocolSchema = z.enum(['http', 'https']).nullable().default(null)
+
 export const idSchema = z.string().uuid('Invalid identifier')
 
 const environmentVariablesSchema = z
@@ -95,6 +97,7 @@ export const applicationInputSchema = z
     stopCommand: optionalCommandSchema,
     localHost: hostSchema.default('127.0.0.1'),
     localPort: optionalPortSchema,
+    localProtocol: optionalProtocolSchema,
     environmentVariables: environmentVariablesSchema.default({}),
     autoStart: z.boolean().default(false)
   })

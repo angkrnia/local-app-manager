@@ -82,7 +82,7 @@ export class WorkflowService {
           'Could not determine a listening port for the application. Check the application logs.'
         )
       }
-      const protocol = this.deps.settings.get().defaultProtocol
+      const protocol = this.deps.applications.getEffectiveProtocol(record)
       const health = await checkHttpHealth({
         host: effectiveHost(record.localHost),
         port,

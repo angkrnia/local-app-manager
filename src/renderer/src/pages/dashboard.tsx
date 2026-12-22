@@ -229,8 +229,20 @@ export default function DashboardPage(): React.JSX.Element {
                           disabled={busy || application.status === 'starting' || application.status === 'stopping'}
                           onClick={() => void toggleApplication(application)}
                         >
-                          {busy ? <Spinner className="size-3" /> : running ? <Square /> : <Play />}
-                          {running ? 'Stop' : 'Start'}
+                          {busy || application.status === 'starting' || application.status === 'stopping' ? (
+                            <Spinner className="size-3" />
+                          ) : running ? (
+                            <Square />
+                          ) : (
+                            <Play />
+                          )}
+                          {application.status === 'starting'
+                            ? 'Starting'
+                            : application.status === 'stopping'
+                              ? 'Stopping'
+                              : running
+                                ? 'Stop'
+                                : 'Start'}
                         </Button>
                         <Button
                           variant={exposed ? 'secondary' : 'default'}

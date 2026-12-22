@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Database } from '../index'
 import type { ApplicationRecord } from '../records'
-import type { ApplicationType } from '@shared/types'
+import type { ApplicationType, LocalProtocol } from '@shared/types'
 
 interface RawApplicationRow {
   id: string
@@ -15,6 +15,7 @@ interface RawApplicationRow {
   stop_command: string | null
   local_host: string
   local_port: number | null
+  local_protocol: string | null
   environment_variables: string
   auto_start: number
   created_at: string
@@ -48,6 +49,8 @@ function toRecord(row: RawApplicationRow): ApplicationRecord {
     stopCommand: row.stop_command,
     localHost: row.local_host,
     localPort: row.local_port === null || row.local_port === undefined ? null : Number(row.local_port),
+    localProtocol:
+      row.local_protocol === 'http' || row.local_protocol === 'https' ? row.local_protocol : null,
     environmentVariables: parseEnvironmentVariables(row.environment_variables),
     autoStart: Number(row.auto_start) === 1,
     createdAt: row.created_at,
@@ -92,9 +95,9 @@ export class ApplicationsRepository {
       .prepare(
         `INSERT INTO applications (
           id, name, project_name, description, project_directory, working_directory, application_type,
-          start_command, stop_command, local_host, local_port, environment_variables,
+          start_command, stop_command, local_host, local_port, local_protocol, environment_variables,
           auto_start, sort_order, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -108,6 +111,7 @@ export class ApplicationsRepository {
         input.stopCommand,
         input.localHost,
         input.localPort,
+        input.localProtocol,
         JSON.stringify(input.environmentVariables),
         input.autoStart ? 1 : 0,
         nextOrder,
@@ -135,7 +139,7 @@ export class ApplicationsRepository {
         `UPDATE applications SET
           name = ?, project_name = ?, description = ?, project_directory = ?, working_directory = ?,
           application_type = ?, start_command = ?, stop_command = ?, local_host = ?,
-          local_port = ?, environment_variables = ?, auto_start = ?, updated_at = ?
+          local_port = ?, local_protocol = ?, environment_variables = ?, auto_start = ?, updated_at = ?
         WHERE id = ?`
       )
       .run(
@@ -149,6 +153,7 @@ export class ApplicationsRepository {
         input.stopCommand,
         input.localHost,
         input.localPort,
+        input.localProtocol,
         JSON.stringify(input.environmentVariables),
         input.autoStart ? 1 : 0,
         now,

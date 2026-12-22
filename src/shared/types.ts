@@ -37,6 +37,8 @@ export interface Application {
   stopCommand: string | null
   localHost: string
   localPort: number | null
+  /** Optional per-application protocol override; null inherits Settings.defaultProtocol. */
+  localProtocol: LocalProtocol | null
   /** Sensitive values are returned masked; the mask marker means "keep existing value". */
   environmentVariables: Record<string, string>
   autoStart: boolean
@@ -63,6 +65,7 @@ export interface ApplicationInput {
   stopCommand: string | null
   localHost: string
   localPort: number | null
+  localProtocol?: LocalProtocol | null
   environmentVariables: Record<string, string>
   autoStart: boolean
 }

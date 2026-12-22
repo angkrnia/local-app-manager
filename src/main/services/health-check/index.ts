@@ -11,6 +11,14 @@ export interface HealthCheckResult {
   resolvedHost?: string | null
 }
 
+const TLS_MISMATCH_PATTERN =
+  /wrong_version_number|eproto|ssl3_get_record|unknown protocol|packet length too long/i
+
+/** Returns true when an HTTPS probe failed because the remote endpoint spoke plain HTTP/non-TLS. */
+export function isTlsProtocolMismatchError(error: string | null | undefined): boolean {
+  return Boolean(error && TLS_MISMATCH_PATTERN.test(error))
+}
+
 export interface WaitForHealthOptions {
   host: string
   port: number
@@ -24,6 +32,8 @@ export interface WaitForHealthResult {
   healthy: boolean
   attempts: number
   lastResult: HealthCheckResult | null
+  /** Set when probing HTTPS received a non-TLS response and HTTP appears to be serving on that port. */
+  protocolMismatch?: LocalProtocol | null
 }
 
 /**
@@ -171,7 +181,9 @@ export function checkTcpHealth(host: string, port: number, timeoutMs = 2_000): P
 
 export async function waitForHealth(options: WaitForHealthOptions): Promise<WaitForHealthResult> {
   const deadline = Date.now() + options.timeoutMs
+  const probeTimeoutMs = Math.min(4_000, Math.max(2_500, options.intervalMs))
   let attempts = 0
+  let tlsMismatchCount = 0
   let lastResult: HealthCheckResult | null = null
 
   while (Date.now() < deadline) {
@@ -183,10 +195,37 @@ export async function waitForHealth(options: WaitForHealthOptions): Promise<Wait
       host: options.host,
       port: options.port,
       protocol: options.protocol,
-      timeoutMs: Math.min(4_000, Math.max(1_000, options.intervalMs))
+      timeoutMs: probeTimeoutMs
     })
     if (lastResult.healthy) {
       return { healthy: true, attempts, lastResult }
+    }
+    if (options.protocol === 'https' && isTlsProtocolMismatchError(lastResult.error)) {
+      tlsMismatchCount += 1
+      const httpProbe = await checkHttpHealth({
+        host: options.host,
+        port: options.port,
+        protocol: 'http',
+        timeoutMs: 2_500
+      })
+      if (httpProbe.healthy || httpProbe.statusCode !== null) {
+        return {
+          healthy: false,
+          attempts,
+          lastResult,
+          protocolMismatch: 'http'
+        }
+      }
+      if (tlsMismatchCount >= 2) {
+        return {
+          healthy: false,
+          attempts,
+          lastResult,
+          protocolMismatch: null
+        }
+      }
+    } else {
+      tlsMismatchCount = 0
     }
     await sleep(options.intervalMs)
   }

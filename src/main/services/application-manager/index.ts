@@ -24,7 +24,7 @@ import type { EventBus } from '../event-bus'
 import type { SecretCodec } from '../secure-store'
 import { ManagedProcess, type ProcessExitInfo } from '../process-manager'
 import { killProcessTree, spawnShellCommand } from '../process-manager/tree-kill'
-import { checkHttpHealth, waitForHealth } from '../health-check'
+import { checkHttpHealth, isTlsProtocolMismatchError, waitForHealth } from '../health-check'
 import { detectLogLevel } from '../log-manager'
 import { formatHostForUrl, isPortInUse } from '../../utils/net'
 import {
@@ -114,13 +114,21 @@ export class ApplicationManager {
     return record.localPort ?? this.runtimes.get(id)?.detectedPort ?? null
   }
 
+  getEffectiveProtocol(record: ApplicationRecord): LocalProtocol {
+    return record.localProtocol ?? this.deps.settings.get().defaultProtocol
+  }
+
   getLocalUrl(record: ApplicationRecord): string | null {
     const runtime = this.runtimes.get(record.id)
     const port = record.localPort ?? runtime?.detectedPort ?? null
     if (port === null) return null
-    const protocol = this.deps.settings.get().defaultProtocol
+    const protocol = this.getEffectiveProtocol(record)
     const host = runtime?.detectedHost ?? effectiveHost(record.localHost)
     return `${protocol}://${formatHostForUrl(host)}:${port}`
+  }
+
+  broadcastChanges(): void {
+    this.broadcast()
   }
 
   async checkPort(host: string, port: number): Promise<PortCheckResult> {
@@ -194,6 +202,7 @@ export class ApplicationManager {
       stopCommand: source.stopCommand,
       localHost: source.localHost,
       localPort: source.localPort,
+      localProtocol: source.localProtocol,
       environmentVariables: source.environmentVariables,
       autoStart: false
     })
@@ -239,6 +248,7 @@ export class ApplicationManager {
     this.assertDirectory(record.workingDirectory || record.projectDirectory, 'Working directory')
 
     const settings = this.deps.settings.get()
+    const protocol = this.getEffectiveProtocol(record)
     const host = effectiveHost(record.localHost)
     if (record.localPort !== null && (await isPortInUse(host, record.localPort, 1_200))) {
       const owner = await findPortOwner(record.localPort)
@@ -323,11 +333,15 @@ export class ApplicationManager {
       const result = await waitForHealth({
         host,
         port: record.localPort,
-        protocol: settings.defaultProtocol,
+        protocol,
         timeoutMs: settings.appStartupTimeoutMs,
         intervalMs: 1_000,
         shouldAbort: () => !managed.running || runtime.status === 'stopping'
       })
+
+      if (this.isStopRequested(runtime, managed)) {
+        return this.get(id)
+      }
 
       if (!managed.running) {
         const message =
@@ -340,10 +354,16 @@ export class ApplicationManager {
       }
 
       if (!result.healthy) {
-        const message =
-          `The application did not respond on ${this.getLocalUrl(record)} within ` +
-          `${Math.round(settings.appStartupTimeoutMs / 1_000)} seconds. ` +
-          `${result.lastResult?.error ?? ''} The process is still running; check the logs.`.trim()
+        const isTlsMismatch =
+          protocol === 'https' &&
+          (result.protocolMismatch === 'http' || isTlsProtocolMismatchError(result.lastResult?.error))
+        const message = isTlsMismatch
+          ? result.protocolMismatch === 'http'
+            ? `Protocol mismatch: "${record.name}" is responding over HTTP, not HTTPS (${this.getLocalUrl(record)}). Edit the application's Protocol or change Settings → Default local protocol to HTTP. The process is still running.`
+            : `TLS protocol mismatch on ${this.getLocalUrl(record)}: the server does not appear to speak HTTPS (${result.lastResult?.error ?? 'TLS error'}). Switch the application's Protocol or Settings → Default local protocol to HTTP. The process is still running.`
+          : `The application did not respond on ${this.getLocalUrl(record)} within ` +
+            `${Math.round(settings.appStartupTimeoutMs / 1_000)} seconds. ` +
+            `${result.lastResult?.error ?? ''} The process is still running; check the logs.`.trim()
         runtime.status = 'error'
         runtime.health = 'unhealthy'
         runtime.lastError = message
@@ -357,7 +377,7 @@ export class ApplicationManager {
     } else {
       const detected = await waitForAutoDetectedPort({
         host,
-        protocol: settings.defaultProtocol,
+        protocol,
         timeoutMs: settings.appStartupTimeoutMs,
         intervalMs: 1_000,
         getPid: () => managed.pid,
@@ -365,6 +385,10 @@ export class ApplicationManager {
         preExistingPorts: preExistingPorts!,
         shouldAbort: () => !managed.running || runtime.status === 'stopping'
       })
+
+      if (this.isStopRequested(runtime, managed)) {
+        return this.get(id)
+      }
 
       if (!managed.running) {
         const message =
@@ -377,10 +401,14 @@ export class ApplicationManager {
       }
 
       if (!detected.healthy || detected.port === null) {
+        const tlsHint =
+          protocol === 'https' && isTlsProtocolMismatchError(detected.lastError)
+            ? ' A non-TLS (HTTP) response was detected; switch the application\'s Protocol or Settings → Default local protocol to HTTP.'
+            : ''
         const message =
           `Could not auto-detect a listening port for "${record.name}" within ` +
-          `${Math.round(settings.appStartupTimeoutMs / 1_000)} seconds. ` +
-          'The process is still running; check the logs or set a Local Port manually.'
+          `${Math.round(settings.appStartupTimeoutMs / 1_000)} seconds.` +
+          `${tlsHint} The process is still running; check the logs or set a Local Port manually.`
         runtime.status = 'error'
         runtime.health = 'unhealthy'
         runtime.lastError = message
@@ -556,18 +584,18 @@ export class ApplicationManager {
     if (this.healthCheckRunning || this.shuttingDown) return
     this.healthCheckRunning = true
     try {
-      const protocol = this.deps.settings.get().defaultProtocol
       let changed = false
-      const targets: Array<{ id: string; runtime: RuntimeState; record: ApplicationRecord; port: number }> = []
+      const targets: Array<{ id: string; runtime: RuntimeState; record: ApplicationRecord; port: number; protocol: LocalProtocol }> = []
 
       for (const [id, runtime] of this.runtimes.entries()) {
         if (!runtime.process?.running) continue
         if (runtime.status !== 'running' && runtime.status !== 'error') continue
         const record = this.deps.repository.get(id)
         if (!record) continue
+        const protocol = this.getEffectiveProtocol(record)
         const port = record.localPort ?? runtime.detectedPort
         if (port !== null) {
-          targets.push({ id, runtime, record, port })
+          targets.push({ id, runtime, record, port, protocol })
           continue
         }
         if (runtime.pid !== null) {
@@ -600,7 +628,7 @@ export class ApplicationManager {
           checkHttpHealth({
             host: target.runtime.detectedHost ?? effectiveHost(target.record.localHost),
             port: target.port,
-            protocol,
+            protocol: target.protocol,
             timeoutMs: 2_000
           })
         )
@@ -611,7 +639,7 @@ export class ApplicationManager {
         const result = results[index]
         const target = targets[index]
         if (!target || !result || result.status === 'rejected') continue
-        const { id, runtime, record, port } = target
+        const { id, runtime, record, port, protocol } = target
         const nextHealth: HealthStatus = result.value.healthy ? 'healthy' : 'unhealthy'
 
         if (!result.value.healthy && record.localPort === null && runtime.pid !== null && runtime.process?.running) {
@@ -749,6 +777,7 @@ export class ApplicationManager {
       stopCommand: record.stopCommand,
       localHost: record.localHost,
       localPort: record.localPort,
+      localProtocol: record.localProtocol,
       environmentVariables,
       autoStart: record.autoStart,
       createdAt: record.createdAt,
@@ -803,6 +832,7 @@ export class ApplicationManager {
       stopCommand: input.stopCommand,
       localHost: input.localHost,
       localPort: input.localPort,
+      localProtocol: input.localProtocol ?? null,
       environmentVariables: input.environmentVariables,
       autoStart: input.autoStart
     }
@@ -903,6 +933,10 @@ export class ApplicationManager {
 
   private broadcast(): void {
     this.deps.events.applicationsChanged(this.list())
+  }
+
+  private isStopRequested(runtime: RuntimeState, managed: ManagedProcess): boolean {
+    return runtime.status === 'stopping' || runtime.stopPromise !== null || managed.expectedStop
   }
 
   private assertDirectory(directory: string, label: string): void {

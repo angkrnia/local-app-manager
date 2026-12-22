@@ -295,6 +295,9 @@ async function bootstrap(): Promise<void> {
     if (previousSettings.cloudflaredPath !== next.cloudflaredPath) {
       void cloudflared.refresh().catch(() => undefined)
     }
+    if (previousSettings.defaultProtocol !== next.defaultProtocol) {
+      applications.broadcastChanges()
+    }
     previousSettings = next
   })
 

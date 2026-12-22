@@ -213,6 +213,24 @@ export class Database {
         this.raw.exec('PRAGMA foreign_keys = ON')
       }
     }
+    if (version < 5) {
+      this.raw.exec('BEGIN')
+      try {
+        const columns = this.raw
+          .prepare('PRAGMA table_info(applications)')
+          .all() as Array<{ name: string }>
+        if (!columns.some((col) => col.name === 'local_protocol')) {
+          this.raw.exec(
+            "ALTER TABLE applications ADD COLUMN local_protocol TEXT CHECK (local_protocol IS NULL OR local_protocol IN ('http', 'https'))"
+          )
+        }
+        this.raw.exec('PRAGMA user_version = 5')
+        this.raw.exec('COMMIT')
+      } catch (error) {
+        this.raw.exec('ROLLBACK')
+        throw error
+      }
+    }
   }
 
   prepare(sql: string): ReturnType<DatabaseSync['prepare']> {

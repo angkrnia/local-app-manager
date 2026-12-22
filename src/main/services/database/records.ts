@@ -1,6 +1,7 @@
 import type {
   ActivityLog,
   ApplicationType,
+  LocalProtocol,
   LogLevel,
   ProcessSession,
   TunnelStatus,
@@ -19,6 +20,7 @@ export interface ApplicationRecord {
   stopCommand: string | null
   localHost: string
   localPort: number | null
+  localProtocol: LocalProtocol | null
   environmentVariables: Record<string, string>
   autoStart: boolean
   createdAt: string

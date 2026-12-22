@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, FolderOpen, Loader2, Plus, Trash2, XCircle } from 'lucide-react'
-import type { Application, ApplicationInput, ApplicationType, PortCheckResult } from '@shared/types'
+import type { Application, ApplicationInput, ApplicationType, LocalProtocol, PortCheckResult } from '@shared/types'
 import { APPLICATION_TYPE_OPTIONS, MASKED_SECRET } from '@shared/constants'
 import { errorMessage, unwrap } from '@/lib/api'
 import { applicationTypeOption } from '@/lib/labels'
@@ -45,6 +45,7 @@ interface FormState {
   stopCommand: string
   localHost: string
   localPort: string
+  localProtocol: 'default' | LocalProtocol
   autoStart: boolean
   env: EnvRow[]
 }
@@ -71,6 +72,7 @@ function emptyForm(defaultDirectory: string): FormState {
     stopCommand: '',
     localHost: '127.0.0.1',
     localPort: '',
+    localProtocol: 'default',
     autoStart: false,
     env: []
   }
@@ -88,6 +90,7 @@ function fromApplication(application: Application): FormState {
     stopCommand: application.stopCommand ?? '',
     localHost: application.localHost,
     localPort: application.localPort === null ? '' : String(application.localPort),
+    localProtocol: application.localProtocol ?? 'default',
     autoStart: application.autoStart,
     env: toRows(application.environmentVariables)
   }
@@ -113,6 +116,7 @@ export function ApplicationFormDialog({
   const commandTouched = useRef(false)
   const isEdit = Boolean(application)
   const allApplications = useAppStore((state) => state.applications)
+  const defaultProtocol = useAppStore((state) => state.settings?.defaultProtocol ?? 'http')
   const existingProjects = useMemo(() => {
     const names = new Set<string>()
     for (const item of allApplications) {
@@ -214,6 +218,7 @@ export function ApplicationFormDialog({
       stopCommand: form.stopCommand.trim() || null,
       localHost: form.localHost.trim() || '127.0.0.1',
       localPort: port,
+      localProtocol: form.localProtocol === 'default' ? null : form.localProtocol,
       environmentVariables,
       autoStart: form.autoStart
     }
@@ -394,6 +399,21 @@ export function ApplicationFormDialog({
           <div className="space-y-2">
             <Label>Local address</Label>
             <div className="flex flex-wrap items-end gap-2">
+              <div className="w-36 space-y-1.5">
+                <Select
+                  value={form.localProtocol}
+                  onValueChange={(value) => update('localProtocol', value as 'default' | LocalProtocol)}
+                >
+                  <SelectTrigger aria-label="Local protocol" className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">Default ({defaultProtocol.toUpperCase()})</SelectItem>
+                    <SelectItem value="http">HTTP</SelectItem>
+                    <SelectItem value="https">HTTPS</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="min-w-40 flex-1 space-y-1.5">
                 <Input
                   value={form.localHost}
@@ -431,7 +451,8 @@ export function ApplicationFormDialog({
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Leave port empty to auto-detect when the application starts.
+              Leave port empty to auto-detect when the application starts. Protocol overrides the global default in
+              Settings.
             </p>
             {portCheck && (
               <div className="flex flex-wrap items-center justify-between gap-2">

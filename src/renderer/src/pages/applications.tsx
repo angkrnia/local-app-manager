@@ -253,6 +253,7 @@ export default function ApplicationsPage(): React.JSX.Element {
       application.status === 'running' ||
       application.status === 'starting'
   )
+  const anyStarting = projectScopedApps.some((application) => application.status === 'starting')
 
   const startAll = async (): Promise<void> => {
     if (stoppedApps.length === 0) return
@@ -314,7 +315,7 @@ export default function ApplicationsPage(): React.JSX.Element {
                   disabled={batchBusy !== null || stoppedApps.length === 0}
                   onClick={() => void startAll()}
                 >
-                  {batchBusy === 'start' ? <Spinner /> : <Play />}
+                  {batchBusy === 'start' || (batchBusy === null && anyStarting) ? <Spinner /> : <Play />}
                   {projectFilter === 'all' ? 'Start all' : `Start ${scopeLabel}`}
                 </Button>
                 <Button
@@ -481,6 +482,9 @@ export default function ApplicationsPage(): React.JSX.Element {
               {filtered.map((application, index) => {
                 const busy = busyId === application.id
                 const running = application.status === 'running'
+                const starting = application.status === 'starting'
+                const stopping = application.status === 'stopping'
+                const transitional = starting || stopping
                 const appTunnels = tunnelsFor(application.id)
                 const activeTunnel =
                   appTunnels.find((tunnel) => tunnel.status === 'running' && tunnel.publicUrl) ??
@@ -609,11 +613,17 @@ export default function ApplicationsPage(): React.JSX.Element {
                         <Button
                           variant={running ? 'outline' : 'secondary'}
                           size="xs"
-                          disabled={busy}
+                          disabled={busy || transitional}
                           onClick={() => void (running ? stop(application) : start(application))}
                         >
-                          {busy ? <Spinner /> : running ? <Square className="size-3" /> : <Play className="size-3" />}
-                          {running ? 'Stop' : 'Start'}
+                          {busy || transitional ? (
+                            <Spinner />
+                          ) : running ? (
+                            <Square className="size-3" />
+                          ) : (
+                            <Play className="size-3" />
+                          )}
+                          {starting ? 'Starting' : stopping ? 'Stopping' : running ? 'Stop' : 'Start'}
                         </Button>
                         <Button
                           variant="ghost"
@@ -645,6 +655,15 @@ export default function ApplicationsPage(): React.JSX.Element {
                             <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
                               {application.name}
                             </DropdownMenuLabel>
+                            {(running || starting || application.pid !== null) && (
+                              <DropdownMenuItem
+                                onSelect={() => void stop(application)}
+                                disabled={busy || stopping}
+                              >
+                                <Square />
+                                Stop
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem onSelect={() => void restart(application)} disabled={busy}>
                               <RotateCw />
                               Restart
